@@ -314,4 +314,6 @@
     <item type="id" name="screen_off_animation_guard_set" />
     <item type="id" name="screen_off_animation_guard_reported_wtf" />
     <item type="id" name="screen_off_animation_guard_screen_off_updates" />
+    <!-- petal halo: remembers a view's original padding so classic can put it back -->
+    <item type="id" name="petal_halo_pad" />
 </resources>

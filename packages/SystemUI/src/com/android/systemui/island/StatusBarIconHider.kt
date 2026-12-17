@@ -44,12 +44,24 @@ class StatusBarIconHider @Inject constructor(
         var covered = false
         private var hiddenByIsland = false
         private var hostWasHidden = false
+        private val position = IntArray(2)
+        private val bounds = Rect()
 
         // progress: 0 = island isn't over this side, 1 = fully covered. Applied every frame
         // from the island's own appearance, so the icons move in lockstep with the blob.
         fun applyProgress(progress: Float) {
             val p = progress.coerceIn(0f, 1f)
             val covered = p > 0.001f
+            if (PetalHaloStatusBar.applyIslandCoverage(view, p)) {
+                if (hiddenByIsland) {
+                    view.alpha = 1f
+                    view.visibility = View.VISIBLE
+                }
+                hiddenByIsland = false
+                hostWasHidden = false
+                this.covered = covered
+                return
+            }
             if (changeVisibility && view.visibility == View.GONE) {
                 hiddenByIsland = false
                 hostWasHidden = true
@@ -94,9 +106,16 @@ class StatusBarIconHider @Inject constructor(
         fun intersects(island: Rect?): Boolean {
             island ?: return false
             if (view.width <= 0 || view.height <= 0) return false
-            val r = Rect()
-            view.getBoundsOnScreen(r)
-            return Rect.intersects(r, island)
+            if (PetalHaloStatusBar.usesCameraMotion(view)) {
+                // test the resting slot, not the icons already sinking out of the way
+                view.getLocationOnScreen(position)
+                val x = (position[0] - view.translationX).toInt()
+                val y = (position[1] - view.translationY).toInt()
+                bounds.set(x, y, x + view.width, y + view.height)
+            } else {
+                view.getBoundsOnScreen(bounds)
+            }
+            return Rect.intersects(bounds, island)
         }
     }
 
@@ -108,6 +127,21 @@ class StatusBarIconHider @Inject constructor(
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         updateCoverage(lastLeft, lastLeftProgress, lastRight, lastRightProgress)
         true
+    }
+
+    // halo bounce waits here while the icons are under a blob, fires once they're clear
+    private val uncoveredWaiters = ArrayList<Runnable>()
+    private var startCover = 0f
+    private var endCover = 0f
+
+    fun iconsCovered(): Boolean = startCover > 0.001f || endCover > 0.001f
+
+    fun runWhenUncovered(r: Runnable) {
+        if (!iconsCovered()) r.run() else if (r !in uncoveredWaiters) uncoveredWaiters += r
+    }
+
+    fun cancelUncovered(r: Runnable) {
+        uncoveredWaiters -= r
     }
 
     // kept so we can re-apply it when keyguard goes away
@@ -145,6 +179,8 @@ class StatusBarIconHider @Inject constructor(
         keyguardStateController.removeCallback(keyguardCallback)
         keyguardStartSide?.applyProgress(0f)
         keyguardEndSide?.applyProgress(0f)
+        startSide?.applyProgress(0f)
+        endSide?.applyProgress(0f)
         startSide = null
         endSide = null
         keyguardStartSide = null
@@ -175,8 +211,15 @@ class StatusBarIconHider @Inject constructor(
         keyguardEndSide?.applyProgress(0f)
         val start = startSide ?: return
         val end = endSide ?: return
-        start.applyProgress(progressFor(start, left, leftProgress, right, rightProgress))
-        end.applyProgress(progressFor(end, left, leftProgress, right, rightProgress))
+        startCover = progressFor(start, left, leftProgress, right, rightProgress)
+        endCover = progressFor(end, left, leftProgress, right, rightProgress)
+        start.applyProgress(startCover)
+        end.applyProgress(endCover)
+        if (!iconsCovered() && uncoveredWaiters.isNotEmpty()) {
+            val waiting = ArrayList(uncoveredWaiters)
+            uncoveredWaiters.clear()
+            waiting.forEach { runCatching { it.run() } }
+        }
     }
 
     private fun progressFor(side: SideContainer, left: Rect?, leftProgress: Float,

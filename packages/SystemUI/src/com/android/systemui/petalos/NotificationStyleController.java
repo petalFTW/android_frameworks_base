@@ -98,7 +98,7 @@ public final class NotificationStyleController implements TunerService.Tunable {
         if (value == null) return PetalConfig.DEFAULT_NOTIFICATION_STYLE;
         try {
             int style = Integer.parseInt(value);
-            return style >= 0 && style <= 2 ? style : 0;
+            return style >= 0 && style <= 3 ? style : 0;
         } catch (NumberFormatException e) {
             return 0;
         }
@@ -111,7 +111,9 @@ public final class NotificationStyleController implements TunerService.Tunable {
     public int getStyle() { return mStyle; }
     public boolean hasFinish() { return mStyle != 0 || mLegacyGlass; }
     public boolean canRenderBackdrop() {
-        return mStyle == PetalConfig.NOTIFICATION_STYLE_ISLAND_GLASS
+        return (mStyle == PetalConfig.NOTIFICATION_STYLE_ISLAND_GLASS || isLiquid())
                 && mBlurEnabled && mInteractive && !mPowerSave;
     }
+    // clock-style lens, no frost no tint
+    public boolean isLiquid() { return mStyle == PetalConfig.NOTIFICATION_STYLE_LIQUID; }
 }

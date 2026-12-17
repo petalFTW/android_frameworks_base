@@ -716,6 +716,12 @@ public class DozeTriggers implements DozeMachine.Part {
                 requestPulse(DozeLog.PULSE_REASON_INTENT, false, /* performedProxCheck */
                         null /* onPulseSuppressedListener */);
             }
+            // plugged in w/ screen off, PetalChargeAnim paints the ring over this pulse
+            if (Intent.ACTION_POWER_CONNECTED.equals(intent.getAction())
+                    && mConfig.petalChargeAnimEnabled(mSelectedUserInteractor.getSelectedUserId())
+                    && !mDozeHost.isAlwaysOnSuppressed()) {
+                requestPulse(DozeLog.PULSE_REASON_INTENT, false, null);
+            }
         }
 
         public void register(BroadcastDispatcher broadcastDispatcher) {
@@ -723,6 +729,7 @@ public class DozeTriggers implements DozeMachine.Part {
                 return;
             }
             IntentFilter filter = new IntentFilter(PULSE_ACTION);
+            filter.addAction(Intent.ACTION_POWER_CONNECTED);
             broadcastDispatcher.registerReceiver(this, filter);
             mRegistered = true;
         }

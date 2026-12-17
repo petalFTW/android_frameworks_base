@@ -2091,6 +2091,7 @@ public class DisplayRotation {
             ProtoLog.v(WM_DEBUG_ORIENTATION, "onProposedRotationChanged, rotation=%d", rotation);
             // Send interaction power boost to improve redraw performance.
             mService.mPowerManagerInternal.setPowerBoost(Boost.INTERACTION, 0);
+            com.android.server.petal.surge.SurgeHooks.onRotation();
             dispatchProposedRotation(rotation);
             if (isRotationChoiceAllowed(rotation)) {
                 mRotationChoiceShownToUserForConfirmation = rotation;

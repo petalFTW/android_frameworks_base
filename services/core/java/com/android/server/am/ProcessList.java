@@ -2926,6 +2926,7 @@ public final class ProcessList implements ProcessStateController.ProcessLruUpdat
         mService.reportUidInfoMessageLocked(TAG, buf.toString(), app.getStartUid());
         synchronized (mProcLock) {
             app.setPid(pid);
+            com.android.server.petal.surge.SurgeHooks.onProcessStarted(pid, app.uid);
             app.setUsingWrapper(usingWrapper);
             app.setPendingStart(false);
         }

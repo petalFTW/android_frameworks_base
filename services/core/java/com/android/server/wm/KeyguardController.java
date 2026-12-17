@@ -303,6 +303,7 @@ class KeyguardController {
      */
     void keyguardGoingAway(int flags) {
         Trace.traceBegin(TRACE_TAG_WINDOW_MANAGER, "keyguardGoingAway");
+        com.android.server.petal.surge.SurgeHooks.onKeyguardGoingAway();
 
         final ArrayList<DisplayContent> changedDisplays = new ArrayList<>();
         for (int i = mRootWindowContainer.getChildCount() - 1; i >= 0; i--) {

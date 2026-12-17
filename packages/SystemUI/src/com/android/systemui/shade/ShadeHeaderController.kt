@@ -18,6 +18,7 @@ package com.android.systemui.shade
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.IdRes
 import android.app.PendingIntent
 import android.app.StatusBarManager
@@ -25,6 +26,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Insets
+import android.graphics.Matrix
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Trace
 import android.os.Trace.TRACE_TAG_APP
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.constraintlayout.motion.widget.MotionLayout
+import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.view.isVisible
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.app.animation.Interpolators
@@ -58,6 +62,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.demomode.DemoMode
 import com.android.systemui.demomode.DemoModeController
 import com.android.systemui.dump.DumpManager
+import com.android.systemui.island.PetalHaloStatusBar
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.plugins.ActivityStarter
 import com.android.systemui.qs.ChipVisibilityListener
@@ -170,7 +175,7 @@ constructor(
 
     private val batteryIcon: BatteryMeterView = header.requireViewById(R.id.batteryRemainingIcon)
     private val clock: Clock = header.requireViewById(R.id.clock)
-    private val date: TextView = header.requireViewById(R.id.date)
+    private val date: VariableDateView = header.requireViewById(R.id.date)
     private val iconContainer: StatusIconContainer = header.requireViewById(R.id.statusIcons)
     private val mShadeCarrierGroup: ShadeCarrierGroup = header.requireViewById(R.id.carrier_group)
     private val systemIconsHoverContainer: View =
@@ -179,6 +184,9 @@ constructor(
     private var roundedCorners = 0
     private var cutout: DisplayCutout? = null
     private var lastInsets: WindowInsets? = null
+    private var petalClockOrigin: Rect? = null
+    private val petalDateMatrix = Matrix()
+    private val petalDateLocation = IntArray(2)
     private var nextAlarmIntent: PendingIntent? = null
 
     private val showBatteryEstimate = MutableStateFlow(false)
@@ -225,8 +233,12 @@ constructor(
     var shadeExpandedFraction = -1f
         set(value) {
             if (qsVisible && field != value) {
+                if (field <= 0f && value > 0f && petalHaloActive) {
+                    petalClockOrigin = PetalHaloStatusBar.clockBounds()
+                }
                 header.alpha = ShadeInterpolation.getContentAlpha(value)
                 field = value
+                updatePetalDateHandoff()
                 updateIgnoredSlots()
             }
         }
@@ -264,6 +276,8 @@ constructor(
         }
 
     private var singleCarrier = false
+    private var petalPrivacyChipVisible = false
+    private var petalHaloActive = false
 
     private val demoModeReceiver =
         object : DemoMode {
@@ -280,6 +294,7 @@ constructor(
     private val chipVisibilityListener: ChipVisibilityListener =
         object : ChipVisibilityListener {
             override fun onChipVisibilityRefreshed(visible: Boolean) {
+                petalPrivacyChipVisible = visible
                 // If the privacy chip is visible, we hide the status icons and battery remaining
                 // icon, only in QQS.
                 val update =
@@ -352,7 +367,7 @@ constructor(
         }
 
     override fun onInit() {
-        variableDateViewControllerFactory.create(date as VariableDateView).init()
+        variableDateViewControllerFactory.create(date).init()
 
         val fgColor = getFgColor()
         val bgColor = getBgColor()
@@ -473,6 +488,9 @@ constructor(
         updateCarrierGroupPadding()
 
         header.setOnApplyWindowInsetsListener(insetListener)
+        header.context.contentResolver.registerContentObserver(
+            android.provider.Settings.System.getUriFor("petal_statusbar_layout"), false,
+            petalHaloObserver, android.os.UserHandle.USER_ALL)
 
         clock.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val newPivot = if (v.isLayoutRtl) v.width.toFloat() else 0f
@@ -492,6 +510,10 @@ constructor(
     }
 
     override fun onViewDetached() {
+        date.freezeSwitching = false
+        date.setAnimationMatrix(null)
+        petalClockOrigin = null
+        header.context.contentResolver.unregisterContentObserver(petalHaloObserver)
         clock.setOnClickListener(null)
         privacyIconsController.chipVisibilityListener = null
         dumpManager.unregisterDumpable(this::class.java.simpleName)
@@ -562,6 +584,19 @@ constructor(
         mShadeCarrierGroup.setPaddingRelative(0, 0, 0, 0)
     }
 
+    private fun petalHalo(): Boolean =
+        android.provider.Settings.System.getIntForUser(header.context.contentResolver,
+            "petal_statusbar_layout", 1, android.os.UserHandle.USER_CURRENT) == 1
+
+    // hub flips halo/classic, redo the header constraints off the last insets
+    private val petalHaloObserver =
+        object : android.database.ContentObserver(
+            android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                updateTransition()
+            }
+        }
+
     private fun updateConstraintsForInsets(view: MotionLayout, insets: WindowInsets) {
         val insetsProvider = statusBarContentInsetsProvider ?: return
         val cutout = insets.displayCutout.also { this.cutout = it }
@@ -581,6 +616,44 @@ constructor(
                 header.paddingEnd,
             )
 
+        // undo our old anchors too, so rotation and Classic don't inherit Halo
+        val stockGap = (8 * header.resources.displayMetrics.density).toInt()
+        changes += ConstraintsChanges(
+            qqsConstraintsChanges = {
+                setAlpha(R.id.date, 1f)
+                setVisibility(R.id.date, View.VISIBLE)
+                setAlpha(R.id.shade_header_system_icons, if (petalPrivacyChipVisible) 0f else 1f)
+                setVisibility(R.id.shade_header_system_icons, View.VISIBLE)
+                setAlpha(R.id.clock, 1f)
+                setVisibility(R.id.clock, View.VISIBLE)
+                connect(R.id.clock, ConstraintSet.START, R.id.begin_guide, ConstraintSet.START)
+                connect(R.id.clock, ConstraintSet.END, R.id.date, ConstraintSet.START)
+                setMargin(R.id.clock, ConstraintSet.END, 0)
+                setHorizontalBias(R.id.clock, 0f)
+                connect(R.id.date, ConstraintSet.START, R.id.clock, ConstraintSet.END)
+                clear(R.id.date, ConstraintSet.TOP)
+                clear(R.id.date, ConstraintSet.BOTTOM)
+                connect(R.id.date, ConstraintSet.BASELINE, R.id.clock, ConstraintSet.BASELINE)
+                setMargin(R.id.date, ConstraintSet.START, stockGap)
+                setMargin(R.id.date, ConstraintSet.END, 0)
+                setHorizontalBias(R.id.date, 0f)
+                setMargin(R.id.shade_header_system_icons, ConstraintSet.START, 0)
+                setHorizontalBias(R.id.shade_header_system_icons, 1f)
+            },
+            qsConstraintsChanges = {
+                setAlpha(R.id.date, 1f)
+                setVisibility(R.id.date, View.VISIBLE)
+                setAlpha(R.id.shade_header_system_icons, 1f)
+                setVisibility(R.id.shade_header_system_icons, View.VISIBLE)
+                setAlpha(R.id.clock, 1f)
+                setVisibility(R.id.clock, View.VISIBLE)
+                constrainWidth(R.id.shade_header_system_icons, 0)
+                connect(R.id.shade_header_system_icons, ConstraintSet.START,
+                    R.id.date, ConstraintSet.END)
+                setHorizontalBias(R.id.shade_header_system_icons, 0.5f)
+            }
+        )
+
         if (cutout != null) {
             val topCutout = cutout.boundingRectTop
             if (topCutout.isEmpty || hasCornerCutout) {
@@ -591,6 +664,43 @@ constructor(
                         view.isLayoutRtl,
                         (view.width - view.paddingLeft - view.paddingRight - topCutout.width()) / 2,
                     )
+                if (petalHalo()) {
+                    val gap = (16 * header.resources.displayMetrics.density).toInt()
+                    val iconGap = (4 * header.resources.displayMetrics.density).toInt()
+                    changes += ConstraintsChanges(
+                        qqsConstraintsChanges = {
+                            setGuidelineBegin(R.id.center_left,
+                                (topCutout.left - view.paddingLeft).coerceAtLeast(0))
+                            setGuidelineBegin(R.id.center_right,
+                                (topCutout.right - view.paddingLeft).coerceAtLeast(0))
+                            // the big clock reveals downward, never flies across from the camera
+                            setAlpha(R.id.clock, 0f)
+                            setVisibility(R.id.clock, View.INVISIBLE)
+                            clear(R.id.clock, ConstraintSet.END)
+                            connect(R.id.clock, ConstraintSet.START,
+                                ConstraintSet.PARENT_ID, ConstraintSet.START)
+                            connect(R.id.date, ConstraintSet.START,
+                                R.id.begin_guide, ConstraintSet.START)
+                            clear(R.id.date, ConstraintSet.BASELINE)
+                            connect(R.id.date, ConstraintSet.TOP,
+                                ConstraintSet.PARENT_ID, ConstraintSet.TOP)
+                            connect(R.id.date, ConstraintSet.BOTTOM,
+                                R.id.qqs_header_bottom_guideline, ConstraintSet.TOP)
+                            setMargin(R.id.date, ConstraintSet.START, 0)
+                            setMargin(R.id.date, ConstraintSet.END, gap)
+                            setHorizontalBias(R.id.date, 1f)
+                            setMargin(R.id.shade_header_system_icons, ConstraintSet.START, iconGap)
+                            setHorizontalBias(R.id.shade_header_system_icons, 0f)
+                        },
+                        qsConstraintsChanges = {
+                            // keep the same icon row, with real bounds to interpolate between
+                            constrainWidth(R.id.shade_header_system_icons,
+                                ViewGroup.LayoutParams.WRAP_CONTENT)
+                            clear(R.id.shade_header_system_icons, ConstraintSet.START)
+                            setHorizontalBias(R.id.shade_header_system_icons, 1f)
+                        }
+                    )
+                }
             }
         } else {
             changes += combinedShadeHeadersConstraintManager.emptyCutoutConstraints()
@@ -648,6 +758,8 @@ constructor(
     }
 
     private fun updateTransition() {
+        syncHaloConstraints()
+        petalHaloActive = !largeScreenActive && petalHalo()
         if (largeScreenActive) {
             logInstantEvent("Large screen constraints set")
             header.setTransition(LARGE_SCREEN_HEADER_TRANSITION_ID)
@@ -655,7 +767,7 @@ constructor(
             systemIconsHoverContainer.setOnClickListener { shadeCollapseAction?.run() }
         } else {
             logInstantEvent("Small screen constraints set")
-            header.setTransition(HEADER_TRANSITION_ID)
+            header.setTransition(if (petalHaloActive) R.id.halo_header_transition else HEADER_TRANSITION_ID)
             systemIconsHoverContainer.setOnClickListener(null)
             systemIconsHoverContainer.isClickable = false
         }
@@ -668,11 +780,38 @@ constructor(
     }
 
     private fun updatePosition() {
+        val freezeDate = petalHaloActive &&
+            qsExpandedFraction > 0f && qsExpandedFraction < 1f
+        if (date.freezeSwitching != freezeDate) {
+            date.freezeSwitching = freezeDate
+            if (!freezeDate) date.requestLayout()
+        }
         if (!largeScreenActive && visible) {
             logInstantEvent("updatePosition: $qsExpandedFraction")
             header.progress = qsExpandedFraction
+            updatePetalDateHandoff()
             updateBatteryMode()
         }
+    }
+
+    private fun updatePetalDateHandoff() {
+        val origin = petalClockOrigin
+        val f = (shadeExpandedFraction / 0.5f).coerceIn(0f, 1f)
+        if (!petalHaloActive || origin == null || f >= 1f || qsExpandedFraction > 0f ||
+            date.width == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+            date.setAnimationMatrix(null)
+            if (shadeExpandedFraction <= 0f) petalClockOrigin = null
+            return
+        }
+        date.setAnimationMatrix(null)
+        date.getLocationOnScreen(petalDateLocation)
+        val remaining = 1f - Interpolators.FAST_OUT_SLOW_IN.getInterpolation(f)
+        val scale = 1f + (origin.width().toFloat() / date.width - 1f) * remaining
+        petalDateMatrix.setScale(scale, 1f)
+        petalDateMatrix.postTranslate(
+            (origin.left - petalDateLocation[0]) * remaining,
+            (origin.centerY() - petalDateLocation[1] - date.height / 2f) * remaining)
+        date.setAnimationMatrix(petalDateMatrix)
     }
 
     private fun logInstantEvent(message: String) {
@@ -750,6 +889,17 @@ constructor(
         if (updates.largeScreenConstraintsChanges != null) {
             updateConstraints(LARGE_SCREEN_HEADER_CONSTRAINT, updates.largeScreenConstraintsChanges)
         }
+        syncHaloConstraints()
+    }
+
+    // unique endpoints stop MotionLayout picking the stock fade transition again
+    private fun syncHaloConstraints() {
+        header.updateState(R.id.halo_qqs_header_constraint, ConstraintSet().apply {
+            clone(header.getConstraintSet(QQS_HEADER_CONSTRAINT))
+        })
+        header.updateState(R.id.halo_qs_header_constraint, ConstraintSet().apply {
+            clone(header.getConstraintSet(QS_HEADER_CONSTRAINT))
+        })
     }
 
     @VisibleForTesting internal fun simulateViewDetached() = this.onViewDetached()

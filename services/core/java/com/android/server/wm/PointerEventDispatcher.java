@@ -41,6 +41,7 @@ public class PointerEventDispatcher extends InputEventReceiver {
             if (event instanceof MotionEvent
                     && (event.getSource() & InputDevice.SOURCE_CLASS_POINTER) != 0) {
                 MotionEvent motionEvent = (MotionEvent) event;
+                com.android.server.petal.surge.SurgeHooks.onPointer(motionEvent.getActionMasked());
                 PointerEventListener[] listeners;
                 synchronized (mListeners) {
                     if (mListenersArray == null) {

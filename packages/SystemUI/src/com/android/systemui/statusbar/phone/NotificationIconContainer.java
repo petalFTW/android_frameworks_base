@@ -144,6 +144,8 @@ public class NotificationIconContainer extends ViewGroup {
     private float mActualPaddingStart = NO_VALUE;
     private boolean mChangingViewPositions;
     private int mAddAnimationStartIndex = -1;
+    // petal halo: new icons held back while the island shows that notif. hidden + zero width
+    private final android.util.ArraySet<View> mPetalHeld = new android.util.ArraySet<>();
     private int mCannedAnimationStartIndex = -1;
     private int mIconSize;
     private boolean mDisallowNextAnimation;
@@ -241,7 +243,7 @@ public class NotificationIconContainer extends ViewGroup {
         for (int i = 0; i < childCount; i++) {
             View child = getChildAt(i);
             measureChild(child, childWidthSpec, heightMeasureSpec);
-            if (i <= maxVisibleIcons) {
+            if (i <= maxVisibleIcons && !mPetalHeld.contains(child)) {
                 totalWidth += child.getMeasuredWidth();
             }
         }
@@ -340,6 +342,11 @@ public class NotificationIconContainer extends ViewGroup {
                 ((StatusBarIconView) child).updateIconDimens();
             }
         }
+        // halo: brand new icons only (not reshuffles or swaps) get held till the island's done
+        if (!mChangingViewPositions && !isReplacingIcon
+                && com.android.systemui.island.PetalHaloStatusBar.holdIcon(this)) {
+            mPetalHeld.add(child);
+        }
     }
 
     private boolean isReplacingIcon(View child) {
@@ -361,6 +368,8 @@ public class NotificationIconContainer extends ViewGroup {
     @Override
     public void onViewRemoved(View child) {
         super.onViewRemoved(child);
+        // a reshuffle re-adds the same view, only forget it if it's really gone
+        if (!mChangingViewPositions) mPetalHeld.remove(child);
 
         if (child instanceof StatusBarIconView) {
             boolean isReplacingIcon = isReplacingIcon(child);
@@ -483,6 +492,12 @@ public class NotificationIconContainer extends ViewGroup {
         for (int i = 0; i < childCount; i++) {
             View view = getChildAt(i);
             IconState iconState = mIconStates.get(view);
+            if (mPetalHeld.contains(view)) {
+                // held back for halo: parked, invisible, takes no room
+                iconState.setXTranslation(translationX);
+                iconState.visibleState = StatusBarIconView.STATE_HIDDEN;
+                continue;
+            }
             if (iconState.iconAppearAmount == 1.0f) {
                 // We only modify the xTranslation if it's fully inside of the container
                 // since during the transition to the shelf, the translations are controlled
@@ -516,6 +531,7 @@ public class NotificationIconContainer extends ViewGroup {
             for (int i = mFirstOverflowIndex; i < childCount; i++) {
                 View view = getChildAt(i);
                 IconState iconState = mIconStates.get(view);
+                if (mPetalHeld.contains(view)) continue;
                 int dotWidth = mStaticDotDiameter + mDotPadding;
                 iconState.setXTranslation(translationX);
                 boolean isLastChild = i == childCount - 1;
@@ -615,6 +631,22 @@ public class NotificationIconContainer extends ViewGroup {
      * If this if false, the layout is managed from the outside and layouting won't trigger a
      * repositioning of the icons.
      */
+    /** Halo lets the held icons in: they pop with the normal add animation and take room again. */
+    public void petalReleaseHeld() {
+        if (mPetalHeld.isEmpty()) return;
+        for (int i = 0; i < mPetalHeld.size(); i++) {
+            IconState state = mIconStates.get(mPetalHeld.valueAt(i));
+            if (state != null) state.justAdded = true;
+        }
+        mPetalHeld.clear();
+        requestLayout();
+        invalidate();
+    }
+
+    public boolean petalHasHeld() {
+        return !mPetalHeld.isEmpty();
+    }
+
     public void setIsStaticLayout(boolean isStaticLayout) {
         mIsStaticLayout = isStaticLayout;
     }

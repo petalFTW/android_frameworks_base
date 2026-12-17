@@ -42,6 +42,7 @@ import android.widget.TextView
 import com.android.systemui.CoreStartable
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.doze.DozeMachine
 import com.android.systemui.doze.DozeTransitionCallback
 import com.android.systemui.doze.DozeTransitionListener
@@ -52,6 +53,7 @@ import com.android.systemui.statusbar.notification.collection.NotifPipeline
 import com.android.systemui.statusbar.notification.collection.NotificationEntry
 import com.android.systemui.statusbar.notification.collection.notifcollection.NotifCollectionListener
 import com.android.systemui.statusbar.notification.interruption.VisualInterruptionDecisionProvider
+import java.util.concurrent.Executor
 import javax.inject.Inject
 
 // screen off + new notif = ride the doze pulse and draw our card on black over it.
@@ -68,6 +70,7 @@ class PetalAodPopup @Inject constructor(
     private val lockscreenUserManager: NotificationLockscreenUserManager,
     private val islandSettings: IslandSettings,
     private val dozeTransitions: DozeTransitionListener,
+    @Background private val bgExecutor: Executor,
 ) : CoreStartable {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -76,6 +79,13 @@ class PetalAodPopup @Inject constructor(
     private var pending: NotificationEntry? = null
     private var pendingAt = 0L
     private var pulsing = false
+    // lock wallpaper for the liquid look, refreshed off-thread every time a notif queues
+    private var liquidWall: Bitmap? = null
+    private var lensView: View? = null
+    private val cardListeners = mutableListOf<() -> Unit>()
+
+    // charge ring hooks in here so a notif can boot it off the screen
+    fun addCardShownListener(l: () -> Unit) { cardListeners += l }
 
     private val listener = object : NotifCollectionListener {
         override fun onEntryAdded(entry: NotificationEntry) = post(entry)
@@ -112,6 +122,34 @@ class PetalAodPopup @Inject constructor(
     override fun start() {
         notifPipeline.addCollectionListener(listener)
         dozeTransitions.addCallback(dozeCallback)
+        if (styled() && liquid()) refreshWall()
+    }
+
+    // pure black never refracts, only "follow notification appearance" + liquid does
+    private fun liquid() = NotificationStyleController.parseStyle(Settings.Secure.getString(
+        context.contentResolver, org.petalos.config.PetalConfig.KEY_NOTIFICATION_STYLE)) ==
+        org.petalos.config.PetalConfig.NOTIFICATION_STYLE_LIQUID
+
+    private fun refreshWall() {
+        bgExecutor.execute {
+            val b = runCatching { loadWall() }
+                .onFailure { android.util.Log.w(TAG, "wallpaper fetch died", it) }.getOrNull()
+            handler.post { if (b != null) liquidWall = b }
+        }
+    }
+
+    // depth on = the depth paper is the lockscreen, otherwise lock wall, then home wall
+    private fun loadWall(): Bitmap? {
+        if (org.petalos.config.PetalConfig.isDepthEnabled(context)) {
+            context.contentResolver.openInputStream(
+                android.net.Uri.parse("content://org.petalos.depth/liquid.png"))?.use {
+                android.graphics.BitmapFactory.decodeStream(it)
+            }?.let { return it }
+        }
+        val wm = context.getSystemService(android.app.WallpaperManager::class.java) ?: return null
+        val user = userTracker.userId
+        return wm.getBitmapAsUser(user, false, android.app.WallpaperManager.FLAG_LOCK, false)
+            ?: wm.getBitmapAsUser(user, false, android.app.WallpaperManager.FLAG_SYSTEM, true)
     }
 
     private fun enabled() = Settings.Secure.getInt(context.contentResolver, KEY_ENABLED, 1) != 0
@@ -143,6 +181,7 @@ class PetalAodPopup @Inject constructor(
         pending = entry
         pendingAt = SystemClock.elapsedRealtime()
         brightUntil = pendingAt + PENDING_TTL_MS
+        if (styled() && liquid()) refreshWall()
         // second notif mid-pulse, just swap the card
         if (pulsing) show(entry)
     }
@@ -170,15 +209,22 @@ class PetalAodPopup @Inject constructor(
         pending = null
         // card's up, keep the pulse bright till we tear down
         brightUntil = Long.MAX_VALUE
-        val c = buildCard(entry)
+        val wall = if (styled() && liquid()) liquidWall else null
+        lensView = null
+        val c = buildCard(entry, wall != null)
         c.alpha = 0f
         val existing = root
         if (existing != null) {
             existing.removeAllViews()
             existing.addView(c, cardLp())
+            (existing as? PetalAodLiquidBackdrop)?.lensTarget = lensView
         } else {
-            val view = FrameLayout(context).apply {
-                setBackgroundColor(Color.BLACK)
+            val view = (if (wall != null) {
+                PetalAodLiquidBackdrop(context, wall).apply {
+                    lensTarget = lensView
+                    cornerRadius = dp(28f).toFloat()
+                }
+            } else FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }).apply {
                 setOnClickListener { keepAwake() }
             }
             view.addView(c, cardLp())
@@ -191,7 +237,10 @@ class PetalAodPopup @Inject constructor(
             root = view
         }
         card = c
-        c.animate().alpha(1f).setDuration(FADE_MS).start()
+        c.animate().alpha(1f).setDuration(FADE_MS).setUpdateListener { root?.invalidate() }.start()
+        cardListeners.forEach { runCatching(it) }
+        // pulse may've started dim (charge ring), bump it now the card's here
+        runCatching { brightHook?.run() }
     }
 
     // sits where the user parked lockscreen notifs in depth studio, centre if they never touched it
@@ -212,7 +261,8 @@ class PetalAodPopup @Inject constructor(
     private fun fadeOutAndRemove() {
         val c = card ?: run { teardown(); return }
         c.animate().cancel()
-        c.animate().alpha(0f).setDuration(FADE_MS).withEndAction { teardown() }.start()
+        c.animate().alpha(0f).setDuration(FADE_MS).setUpdateListener { root?.invalidate() }
+            .withEndAction { teardown() }.start()
     }
 
     // tapped the card, now the user actually wants the phone. real wake is fine here
@@ -233,6 +283,7 @@ class PetalAodPopup @Inject constructor(
         val r = root ?: return
         root = null
         card = null
+        lensView = null
         try {
             windowManager.removeView(r)
         } catch (e: RuntimeException) {
@@ -279,7 +330,7 @@ class PetalAodPopup @Inject constructor(
         return last.senderPerson?.name to last.text
     }
 
-    private fun buildCard(original: NotificationEntry): View {
+    private fun buildCard(original: NotificationEntry, liquidLook: Boolean = false): View {
         val entry = contentEntry(original)
         val sbn = entry.sbn
         val n = sbn.notification
@@ -368,6 +419,11 @@ class PetalAodPopup @Inject constructor(
         // follow the notif look: rounded surface, glass if the island has glass on
         val wrap = FrameLayout(context).apply {
             setPadding(dp(20f), 0, dp(20f), 0)
+            // liquid: no surface at all, the backdrop lenses the wallpaper round this thing
+            if (liquidLook) {
+                lensView = col
+                return@apply
+            }
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(28f).toFloat()
                 if (islandSettings.glassNotifications()) {
@@ -410,5 +466,11 @@ class PetalAodPopup @Inject constructor(
         /** True when the current/next pulse is ours, so it should run at normal brightness. */
         @JvmStatic
         fun wantsBrightPulse(): Boolean = SystemClock.elapsedRealtime() < brightUntil
+
+        // DozeScreenBrightness parks itself here while pulsing, null otherwise
+        @Volatile private var brightHook: Runnable? = null
+
+        @JvmStatic
+        fun setBrightHook(hook: Runnable?) { brightHook = hook }
     }
 }

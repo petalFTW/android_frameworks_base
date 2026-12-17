@@ -2035,6 +2035,24 @@ public final class SystemServer implements Dumpable {
             mSystemServiceManager.startService(DeviceIdleController.class);
             t.traceEnd();
 
+            // petalOS Surge Core. if it dies here we just boot without it
+            t.traceBegin("StartPetalSurgeCore");
+            try {
+                mSystemServiceManager.startService(
+                        com.android.server.petal.surge.SurgeCoreService.class);
+            } catch (Throwable e) {
+                Slog.e(TAG, "Surge Core failed to start, carrying on without it", e);
+            }
+            t.traceEnd();
+
+            t.traceBegin("StartPetalSmart5g");
+            try {
+                mSystemServiceManager.startService(com.android.server.petal.Smart5gService.class);
+            } catch (Throwable e) {
+                Slog.e(TAG, "smart 5g didnt start, whatever", e);
+            }
+            t.traceEnd();
+
             // Always start the Device Policy Manager, so that the API is compatible with
             // API8.
             t.traceBegin("StartDevicePolicyManager");

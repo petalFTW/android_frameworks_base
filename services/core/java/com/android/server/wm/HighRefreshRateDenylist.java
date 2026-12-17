@@ -77,6 +77,9 @@ class HighRefreshRateDenylist {
     }
 
     boolean isDenylisted(String packageName) {
+        // petal surge refresh caps get first say, null = they dont care about this app
+        final Boolean petal = PetalRefreshPolicy.decide(packageName);
+        if (petal != null) return petal;
         synchronized (mLock) {
             return mDenylistedPackages.contains(packageName);
         }

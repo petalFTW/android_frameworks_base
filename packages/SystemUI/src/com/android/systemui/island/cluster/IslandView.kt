@@ -173,6 +173,7 @@ class IslandView(
         animator.onSettled = {
             // morph done, drop the glass if we ended up as the little chip again
             updateBackdropBlur()
+            if (isExpanded) resyncBackdrop()
             callbacks?.onFormSettled(this, isExpanded)
         }
     }
@@ -232,9 +233,34 @@ class IslandView(
             duration = GLASS_FADE_MS
             interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             addUpdateListener { setGlassT(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (!cancelled && target > 0f) resyncBackdrop()
+                }
+            })
             start()
         }
     }
+
+    // blur regions only reach SF stapled to a frame. if that frame never makes a buffer (island sits
+    // still after settling) SF keeps the old/empty region = glass w/ no blur till something redraws.
+    // wiggle the radius so the aggregator resends, then force a real frame, twice in case the first one gets eaten
+    private fun resyncBackdrop() {
+        removeCallbacks(resyncRunnable)
+        postOnAnimation(resyncRunnable)
+        postDelayed(resyncRunnable, 250L)
+    }
+    private val resyncRunnable = Runnable {
+        val d = backdrop
+        if (d != null && isAttachedToWindow && glassT > 0.01f && visibility == View.VISIBLE) {
+            d.setBlurRadius(lastBlurRadius + 1)
+            d.setBlurRadius(lastBlurRadius)
+            blurLayer.invalidate()
+        }
+    }
+    private var lastBlurRadius = 0
 
     private fun setGlassT(t: Float) {
         glassT = t
@@ -242,6 +268,7 @@ class IslandView(
             (geometry.dp(IslandConstants.BLUR_BEHIND_RADIUS_DP) *
                 PetalConfig.getIslandBlurScale(context) * t).toInt()
         } else 0
+        lastBlurRadius = radius
         backdrop?.setBlurRadius(radius)
         updateRefraction()
         // was applyTheme(), which stomped the album art tint every expand. dumbass
@@ -836,6 +863,7 @@ class IslandView(
             callbacks?.onExpandedStateChanged(this, true)
         }
         updateBackdropBlur()
+        if (isExpanded) resyncBackdrop()
         invalidateOutline()
         // no spring here, so fire the settle callback by hand
         callbacks?.onFormSettled(this, isExpanded)
@@ -1151,12 +1179,19 @@ class IslandView(
         return r
     }
 
+    // window was INVISIBLE = fresh surface w/ no blur regions, aggregator doesnt know that
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) resyncBackdrop()
+    }
+
     override fun onDetachedFromWindow() {
         touchHandler.cancel()
         cancelEmergence()
         cancelDrain()
         glassAnim?.cancel()
         glassAnim = null
+        removeCallbacks(resyncRunnable)
         specularAnimator?.cancel()
         specularAnimator = null
         glass.setSpecularProgress(-1f)

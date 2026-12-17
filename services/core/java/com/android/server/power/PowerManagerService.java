@@ -594,6 +594,9 @@ public final class PowerManagerService extends SystemService
     // Whether dreams should be disabled when ambient mode is suppressed.
     private boolean mDreamsDisabledByAmbientModeSuppressionConfig;
 
+    // petal aod popup on = permissionless app screen wake-ups get refused
+    private volatile boolean mPetalAodPopupEnabled = true;
+
     // True if dreams are enabled by the user.
     private boolean mDreamsEnabledSetting;
 
@@ -1560,6 +1563,9 @@ public final class PowerManagerService extends SystemService
                 Settings.Secure.SCREENSAVER_ENABLED),
                 false, mSettingsObserver, UserHandle.USER_ALL);
         resolver.registerContentObserver(Settings.Secure.getUriFor(
+                "petal_aod_popup_enabled"),
+                false, mSettingsObserver, UserHandle.USER_ALL);
+        resolver.registerContentObserver(Settings.Secure.getUriFor(
                 Settings.Secure.SCREENSAVER_ACTIVATE_ON_SLEEP),
                 false, mSettingsObserver, UserHandle.USER_ALL);
         resolver.registerContentObserver(Settings.Secure.getUriFor(
@@ -1704,6 +1710,10 @@ public final class PowerManagerService extends SystemService
     @GuardedBy("mLock")
     private void updateSettingsLocked() {
         final ContentResolver resolver = mContext.getContentResolver();
+
+        // cached, the wake path checks it under mLock
+        mPetalAodPopupEnabled = Settings.Secure.getIntForUser(resolver,
+                "petal_aod_popup_enabled", 1, UserHandle.USER_CURRENT) != 0;
 
         mDreamsEnabledSetting = (Settings.Secure.getIntForUser(resolver,
                 Settings.Secure.SCREENSAVER_ENABLED,
@@ -1893,6 +1903,13 @@ public final class PowerManagerService extends SystemService
                 /* message= */ "ACQUIRE_CAUSES_WAKEUP for " + opPackageName)) {
             Slog.i(TAG, "Allowing device wake-up from app " + opPackageName);
             return true;
+        }
+        // petal: with the aod popup on, notifs show on a doze pulse. apps without TURN_SCREEN_ON
+        // don't get to light the whole lockscreen for a "typing..." ping (snapchat screenwaker),
+        // or the real message lands on an awake screen and the popup never gets a pulse
+        if (mPetalAodPopupEnabled) {
+            Slog.i(TAG, "petal: refusing permissionless wake-up from " + opPackageName);
+            return false;
         }
         // CompatChanges#isChangeEnabled() returns false for apps with targetSdk < UDC and ensures
         // backwards compatibility.
@@ -2443,6 +2460,7 @@ public final class PowerManagerService extends SystemService
                 || hasWakeLockKeepingGroupAsleep(powerGroup.getWakeLockSummaryLocked())) {
             return;
         }
+        com.android.server.petal.surge.SurgeHooks.onWakeUp();
         powerGroup.wakeUpLocked(eventTime, reason, details, uid, opPackageName, opUid,
                 LatencyTracker.getInstance(mContext));
     }

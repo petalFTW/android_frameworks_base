@@ -24,6 +24,7 @@ class HomeShadeTransitionBridge
 constructor(
     @Application private val scope: CoroutineScope,
     private val shadeInteractor: Provider<ShadeInteractor>,
+    private val shadeRepository: Provider<com.android.systemui.shade.data.repository.ShadeRepository>,
 ) {
     private var collection: Job? = null
 
@@ -34,8 +35,15 @@ constructor(
             val shade = shadeInteractor.get()
             // anyExpansion is max(shade, QS), so switching between the two panels cannot replay
             // a spurious closed frame. StateFlow also replays the current pose on reconnection.
-            combine(shade.anyExpansion, shade.isUserInteracting) { expansion, tracking ->
-                    expansion to tracking
+            // shadeExpansion turns into 1 - qs while qs expands (notifs fade out), so anyExpansion
+            // = max(1-qs, qs) dipped to 0.5 every small->full qs pull and home icons bounced.
+            // legacy panel expansion stays 1 the whole time the panel is actually open
+            combine(
+                    shade.anyExpansion,
+                    shadeRepository.get().legacyShadeExpansion,
+                    shade.isUserInteracting,
+                ) { expansion, panel, tracking ->
+                    maxOf(expansion, panel) to tracking
                 }
                 .distinctUntilChanged()
                 .collect { (expansion, tracking) ->

@@ -729,6 +729,9 @@ class ActivityMetricsLogger {
         // interesting.
         final boolean processSwitch = !processRunning
                 || !processRecord.hasStartedActivity(launchedActivity);
+        // surge: launch scene, cold if the process isnt up yet
+        com.android.server.petal.surge.SurgeHooks.onActivityLaunched(launchedActivity.info.applicationInfo.uid,
+                processRunning ? processRecord.getPid() : 0, !processRunning);
         final int processState;
         final int processOomAdj;
         if (processRunning) {

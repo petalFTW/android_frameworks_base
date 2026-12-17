@@ -93,6 +93,7 @@ public class AmbientDisplayConfiguration {
     public boolean enabled(int user) {
         return pulseOnNotificationEnabled(user)
                 || petalAodPopupEnabled(user)
+                || petalChargeAnimEnabled(user)
                 || pulseOnLongPressEnabled(user)
                 || alwaysOnEnabled(user)
                 || wakeLockScreenGestureEnabled(user)
@@ -119,6 +120,14 @@ public class AmbientDisplayConfiguration {
     public boolean petalAodPopupEnabled(int user) {
         return boolSetting("petal_aod_popup_enabled", user, 1)
                 && pulseOnNotificationAvailable();
+    }
+
+    /**
+     * charge anim needs the doze dream alive too, 0 = off
+     * @hide
+     */
+    public boolean petalChargeAnimEnabled(int user) {
+        return boolSetting("petal_charge_anim", user, 0) && ambientDisplayAvailable();
     }
 
     /** @hide */

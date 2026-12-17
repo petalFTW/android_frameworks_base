@@ -124,8 +124,14 @@ public final class GmsCompat {
         final boolean enableCompat = isEnabledFor(appInfo);
         final boolean eligibleClient = !isGmsCore()
                 && appInfoExt.hasFlag(AppInfoExtFlag.HAS_GMSCORE_CLIENT_LIBRARY);
-        // no second shim over microG, and no RPC loop over an empty provider shell
-        if ((enableCompat || eligibleClient) && (isMicrogProvider(appCtx)
+        // no second shim over microG, and no RPC loop over an empty provider shell.
+        // except google's real play store on microG: it needs the same sysservice shims it gets
+        // sandboxed (user/package lookups etc) or it dies at startup
+        // only if the gmscompat app is actually reachable, otherwise GmsHooks.init just System.exit(1)s us
+        final boolean storeOnMicrog = enableCompat && isPlayStore() && isMicrogProvider(appCtx)
+                && appCtx.getPackageManager().resolveContentProvider(
+                        "app.grapheneos.gmscompat.RpcProvider", 0) != null;
+        if (!storeOnMicrog && (enableCompat || eligibleClient) && (isMicrogProvider(appCtx)
                 || (!isGmsCore() && !isEnabledFor(PackageId.GMS_CORE_NAME, appCtx.getUserId())))) {
             return;
         }

@@ -386,6 +386,21 @@ public class DeviceIdleController extends SystemService
     private boolean mPetalDeepIdle;
     private boolean mPetalCpuCapApplied;
     private static final String PETAL_DEEP_IDLE_KEY = "petal_idle_deep_active";
+    // petal deep sleep: screen off this many minutes = quick doze, motion stops counting. 0 = off
+    private static final String PETAL_SCREEN_OFF_DOZE_KEY = "petal_screen_off_doze_min";
+    private static final int PETAL_SCREEN_OFF_DOZE_DEFAULT_MIN = 10;
+    private int mPetalScreenOffDozeMin = PETAL_SCREEN_OFF_DOZE_DEFAULT_MIN;
+    private boolean mPetalScreenOffArmed;
+    private boolean mPetalScreenOffAlarmSet;
+    private final AlarmManager.OnAlarmListener mPetalScreenOffDozeListener = () -> {
+        synchronized (DeviceIdleController.this) {
+            mPetalScreenOffAlarmSet = false;
+            if (mScreenOn || mPetalScreenOffDozeMin <= 0) return;
+            mPetalScreenOffArmed = true;
+            Slog.i(TAG, "petal screen-off doze armed");
+            updateQuickDozeFlagLocked();
+        }
+    };
     @GuardedBy("this")
     private boolean mIsOffBody;
     @GuardedBy("this")
@@ -2869,6 +2884,18 @@ public class DeviceIdleController extends SystemService
                         });
                 mPetalDeepIdle = Settings.Global.getInt(getContext().getContentResolver(),
                         PETAL_DEEP_IDLE_KEY, 0) != 0;
+                getContext().getContentResolver().registerContentObserver(
+                        Settings.Global.getUriFor(PETAL_SCREEN_OFF_DOZE_KEY), false,
+                        new ContentObserver(mHandler) {
+                            @Override
+                            public void onChange(boolean selfChange) {
+                                synchronized (DeviceIdleController.this) {
+                                    readPetalScreenOffDozeLocked();
+                                }
+                            }
+                        });
+                mPetalScreenOffDozeMin = Settings.Global.getInt(getContext().getContentResolver(),
+                        PETAL_SCREEN_OFF_DOZE_KEY, PETAL_SCREEN_OFF_DOZE_DEFAULT_MIN);
                 updateQuickDozeFlagLocked();
 
                 mLocalActivityTaskManager.registerScreenObserver(mScreenObserver);
@@ -3523,12 +3550,14 @@ public class DeviceIdleController extends SystemService
         if (!screenOn && mScreenOn) {
             mScreenOn = false;
             updatePetalCpuCapLocked();
+            schedulePetalScreenOffDozeLocked();
             if (!mForceIdle) {
                 becomeInactiveIfAppropriateLocked();
             }
         } else if (screenOn) {
             mScreenOn = true;
             updatePetalCpuCapLocked();
+            disarmPetalScreenOffDozeLocked();
             if (!mForceIdle && (!mScreenLocked || !mConstants.WAIT_FOR_UNLOCK)) {
                 mActiveReason = ACTIVE_REASON_SCREEN;
                 becomeActiveLocked("screen", Process.myUid());
@@ -3574,11 +3603,45 @@ public class DeviceIdleController extends SystemService
             // Only disable the quick doze flag when mode manager request is false and
             // battery saver is off.
             updateQuickDozeFlagLocked(mModeManagerRequestedQuickDoze || mBatterySaverEnabled
-                    || mPetalDeepIdle);
+                    || mPetalDeepIdle || mPetalScreenOffArmed);
         } else {
             // petal deep restricted = skip the "is it lying still" dance, pockets never are
-            updateQuickDozeFlagLocked(mBatterySaverEnabled || mPetalDeepIdle);
+            updateQuickDozeFlagLocked(mBatterySaverEnabled || mPetalDeepIdle
+                    || mPetalScreenOffArmed);
         }
+    }
+
+    @GuardedBy("this")
+    private void readPetalScreenOffDozeLocked() {
+        final int min = Settings.Global.getInt(getContext().getContentResolver(),
+                PETAL_SCREEN_OFF_DOZE_KEY, PETAL_SCREEN_OFF_DOZE_DEFAULT_MIN);
+        if (min == mPetalScreenOffDozeMin) return;
+        mPetalScreenOffDozeMin = min;
+        Slog.i(TAG, "petal screen-off doze min=" + min);
+        disarmPetalScreenOffDozeLocked();
+        if (!mScreenOn) schedulePetalScreenOffDozeLocked();
+    }
+
+    // one wakeup alarm per screen off, the handler would sleep through suspend
+    @GuardedBy("this")
+    private void schedulePetalScreenOffDozeLocked() {
+        if (mPetalScreenOffDozeMin <= 0 || mAlarmManager == null) return;
+        if (mPetalScreenOffAlarmSet) mAlarmManager.cancel(mPetalScreenOffDozeListener);
+        mPetalScreenOffAlarmSet = true;
+        mAlarmManager.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                mInjector.getElapsedRealtime() + mPetalScreenOffDozeMin * 60_000L,
+                "DeviceIdleController.petalScreenOffDoze", mPetalScreenOffDozeListener, mHandler);
+    }
+
+    @GuardedBy("this")
+    private void disarmPetalScreenOffDozeLocked() {
+        if (mPetalScreenOffAlarmSet && mAlarmManager != null) {
+            mAlarmManager.cancel(mPetalScreenOffDozeListener);
+        }
+        mPetalScreenOffAlarmSet = false;
+        if (!mPetalScreenOffArmed) return;
+        mPetalScreenOffArmed = false;
+        updateQuickDozeFlagLocked();
     }
 
     @GuardedBy("this")

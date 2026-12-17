@@ -98,6 +98,28 @@
         </KeyFrameSet>
     </Transition>
 
+    <!-- Halo keeps the date and icons on one continuous path. -->
+    <Transition
+        android:id="@+id/halo_header_transition"
+        app:constraintSetEnd="@id/halo_qs_header_constraint"
+        app:constraintSetStart="@id/halo_qqs_header_constraint"
+        motion:layoutDuringTransition="honorRequest">
+        <KeyFrameSet>
+            <KeyAttribute
+                app:motionTarget="@id/clock"
+                app:framePosition="15"
+                android:alpha="0" />
+            <KeyAttribute
+                app:motionTarget="@id/carrier_group"
+                app:framePosition="0"
+                android:alpha="0" />
+            <KeyAttribute
+                app:motionTarget="@id/carrier_group"
+                app:framePosition="@integer/fade_in_start_frame"
+                android:alpha="0" />
+        </KeyFrameSet>
+    </Transition>
+
     <Transition
         android:id="@+id/large_screen_header_transition"
         app:constraintSetStart="@id/large_screen_header_constraint"
@@ -108,4 +130,11 @@
     <Include app:constraintSet="@xml/qs_header"/>
 
     <Include app:constraintSet="@xml/qqs_header"/>
+
+    <ConstraintSet
+        android:id="@+id/halo_qqs_header_constraint"
+        app:deriveConstraintsFrom="@id/qqs_header_constraint" />
+    <ConstraintSet
+        android:id="@+id/halo_qs_header_constraint"
+        app:deriveConstraintsFrom="@id/qs_header_constraint" />
 </MotionScene>

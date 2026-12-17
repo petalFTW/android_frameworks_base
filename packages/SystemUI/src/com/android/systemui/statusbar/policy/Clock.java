@@ -94,6 +94,8 @@ public class Clock extends TextView implements
 
     private boolean mClockVisibleByPolicy = true;
     private boolean mClockVisibleByUser = true;
+    private boolean mHomeDepthClockHidden;
+    private int mRequestedVisibility = View.VISIBLE;
 
     private boolean mAttached;
     private boolean mScreenReceiverRegistered;
@@ -306,6 +308,8 @@ public class Clock extends TextView implements
 
     @Override
     public void setVisibility(int visibility) {
+        mRequestedVisibility = visibility;
+        if (visibility == View.VISIBLE && mHomeDepthClockHidden) visibility = View.GONE;
         if (!StatusBarRootModernization.isEnabled()) {
             if (visibility == View.VISIBLE && !shouldBeVisible()) {
                 return;
@@ -330,7 +334,17 @@ public class Clock extends TextView implements
     }
 
     private boolean shouldBeVisible() {
-        return mClockVisibleByPolicy && mClockVisibleByUser;
+        return mClockVisibleByPolicy && mClockVisibleByUser && !mHomeDepthClockHidden;
+    }
+
+    public void setHomeDepthClockHidden(boolean hidden) {
+        if (mHomeDepthClockHidden == hidden) return;
+        mHomeDepthClockHidden = hidden;
+        if (StatusBarRootModernization.isEnabled()) {
+            super.setVisibility(hidden ? View.GONE : mRequestedVisibility);
+        } else {
+            updateClockVisibility();
+        }
     }
 
     private void updateClockVisibility() {
@@ -609,4 +623,3 @@ public class Clock extends TextView implements
         }
     };
 }
-

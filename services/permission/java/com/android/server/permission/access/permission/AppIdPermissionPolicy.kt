@@ -1389,6 +1389,27 @@ class AppIdPermissionPolicy : SchemePolicy() {
         }
     }
 
+    // petal microG (rom key) + official companion or the other way round = companion cant read
+    // microG settings and LicensingService crashloops. both halves microG-family = let it read
+    private fun isMicrogSettingsPair(
+        packageState: PackageState,
+        permission: Permission,
+        gmsSigning: SigningDetails?,
+        platformSigning: SigningDetails,
+    ): Boolean {
+        if (packageState.packageName != "com.android.vending" || packageState.isPrivileged) return false
+        if (permission.packageName != "com.google.android.gms") return false
+        if (permission.name != "com.google.android.gms.permission.READ_SETTINGS" &&
+            permission.name != "com.google.android.gms.permission.WRITE_SETTINGS") return false
+        val store = packageState.androidPackage?.signingDetails ?: return false
+        gmsSigning ?: return false
+        fun microgFamily(it: SigningDetails) =
+            it.hasAncestorOrSelf(platformSigning) || MICROG_CERTS.any { cert ->
+                it.hasSha256Certificate(libcore.util.HexEncoding.decode(cert))
+            }
+        return microgFamily(store) && microgFamily(gmsSigning)
+    }
+
     // google signed, not privileged, gms or store. thats it
     private fun isSandboxedPlay(packageState: PackageState): Boolean {
         val name = packageState.packageName
@@ -1432,6 +1453,10 @@ class AppIdPermissionPolicy : SchemePolicy() {
                     packageSigningDetails,
                     SigningDetails.CertCapabilities.PERMISSION,
                 )
+        if (!hasCommonSigner && isMicrogSettingsPair(packageState, permission, sourceSigningDetails,
+                platformSigningDetails)) {
+            return true
+        }
         if (!Flags.signaturePermissionAllowlistEnabled()) {
             return hasCommonSigner
         }
@@ -2031,6 +2056,13 @@ class AppIdPermissionPolicy : SchemePolicy() {
                 "7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053",
                 "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83",
                 "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00",
+            )
+
+        // official microG real + release keys, same as ComputerEngine's
+        private val MICROG_CERTS =
+            arrayOf(
+                "9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165",
+                "47b6410445edc223c4973833372ab13091100f0c4dad4cf53e7e430e1aaa5edc",
             )
 
         // A set of permissions that we don't want to revoke when they are no longer implicit.

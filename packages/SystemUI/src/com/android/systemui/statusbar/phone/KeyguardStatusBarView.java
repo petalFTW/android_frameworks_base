@@ -557,6 +557,7 @@ public class KeyguardStatusBarView extends RelativeLayout {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         Trace.beginSection("KeyguardStatusBarView#onMeasure");
+        com.android.systemui.island.PetalHaloStatusBar.onKeyguardLayoutReady(this);
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         Trace.endSection();
     }

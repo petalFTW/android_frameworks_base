@@ -1813,7 +1813,14 @@ final class InstallPackageHelper {
 
                     if ((replace || !parsedPackage.getPackageName().equals(sourcePackageName))
                             && !doesSignatureMatchForPermissions(sourcePackageName, parsedPackage,
-                            scanFlags)) {
+                            scanFlags)
+                            // android auto etc declares gms's CAR_INFORMATION group too, which bricked the
+                            // whole sandboxed play install. google's own gms just shares it
+                            && !(("com.google.android.gms".equals(parsedPackage.getPackageName())
+                                    || "com.android.vending".equals(parsedPackage.getPackageName()))
+                                    && PetalServicesStubs.isProviderSigned(
+                                            parsedPackage.getPackageName(),
+                                            parsedPackage.getSigningDetails()))) {
                         EventLog.writeEvent(0x534e4554, "146211400", -1,
                                 parsedPackage.getPackageName());
 

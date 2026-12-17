@@ -7446,6 +7446,7 @@ public class AudioService extends IAudioService.Stub
      */
     @Override
     public void adjustSuggestedStreamVolume(int direction, int suggestedStreamType, int flags) {
+        com.android.server.petal.surge.SurgeHooks.onVolumeKey();
         if (mHardeningEnforcer.blockVolumeMethod(
                 HardeningEnforcer.METHOD_AUDIO_MANAGER_ADJUST_SUGGESTED_STREAM_VOLUME,
                 getPackageNameForUid(Binder.getCallingUid()),

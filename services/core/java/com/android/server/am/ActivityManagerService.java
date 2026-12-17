@@ -9051,9 +9051,40 @@ public class ActivityManagerService extends IActivityManager.Stub
     /**
      * Ready. Set. Go!
      */
+    private void petalSurgeFreezeCached() {
+        try {
+            synchronized (this) {
+                synchronized (mProcLock) {
+                    if (!mCachedAppOptimizer.useFreezer()) return;
+                    final ArrayList<ProcessRecord> lru = mProcessList.getLruProcessesLOSP();
+                    for (int i = lru.size() - 1; i >= 0; i--) {
+                        final ProcessRecord app = lru.get(i);
+                        if (app == null || app.isPersistent() || app.getPid() <= 0
+                                || app.getThread() == null
+                                || app.getSetAdj() < ProcessList.CACHED_APP_MIN_ADJ
+                                || app.mOptRecord.isFrozen() || app.mOptRecord.isPendingFreeze()
+                                || app.mOptRecord.shouldNotFreeze()) {
+                            continue;
+                        }
+                        mCachedAppOptimizer.freezeAppAsyncImmediateLSP(app);
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            Slog.w(TAG, "surge freeze pass skipped", e);
+        }
+    }
+
     public void systemReady(final Runnable goingCallback, @NonNull TimingsTraceAndSlog t) {
         t.traceBegin("PhaseActivityManagerReady");
         mSystemServiceManager.preSystemReady();
+        // surge core: cold launch = freeze the already-cached junk now instead of in 10s.
+        // goes through the normal freezer so every exemption check still applies
+        try {
+            com.android.server.petal.surge.SurgeHooks.setFreezer(this::petalSurgeFreezeCached);
+        } catch (Throwable e) {
+            Slog.e(TAG, "surge freezer hookup failed, whatever", e);
+        }
         synchronized (mPetalPolicyInitLock) {
             if (mPetalStateOverridePolicy == null && android.app.Flags.petalReportedStateOverrides()) {
                 try {

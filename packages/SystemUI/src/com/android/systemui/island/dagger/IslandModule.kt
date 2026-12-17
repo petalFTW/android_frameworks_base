@@ -18,8 +18,10 @@ package com.android.systemui.island.dagger
 
 import com.android.systemui.CoreStartable
 import com.android.systemui.island.IslandController
+import com.android.systemui.island.PetalHaloStatusBar
 import com.android.systemui.island.StatusBarIconHider
 import com.android.systemui.petalos.PetalAodPopup
+import com.android.systemui.petalos.PetalChargeAnim
 import com.android.systemui.statusbar.core.StatusBarInitializer.StatusBarViewLifecycleListener
 import dagger.Binds
 import dagger.Lazy
@@ -42,6 +44,12 @@ abstract class IslandModule {
     @IntoMap
     @ClassKey(PetalAodPopup::class)
     abstract fun bindPetalAodPopup(popup: PetalAodPopup): CoreStartable
+
+    // charge ring, same doze trick as the popup
+    @Binds
+    @IntoMap
+    @ClassKey(PetalChargeAnim::class)
+    abstract fun bindPetalChargeAnim(anim: PetalChargeAnim): CoreStartable
 }
 
 @Module
@@ -53,4 +61,11 @@ object IslandStatusBarModule {
     fun statusBarIconHiderAsLifecycleListener(
         hider: Lazy<StatusBarIconHider>,
     ): Set<StatusBarViewLifecycleListener> = setOf(hider.get())
+
+    // halo layout + notif bounce hang off the same status bar lifecycle
+    @Provides
+    @ElementsIntoSet
+    fun petalHaloAsLifecycleListener(
+        halo: Lazy<PetalHaloStatusBar>,
+    ): Set<StatusBarViewLifecycleListener> = setOf(halo.get())
 }

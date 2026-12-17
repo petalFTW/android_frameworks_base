@@ -201,13 +201,13 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
             case DOZE_PULSING:
             case DOZE_PULSING_BRIGHT:
                 if (com.android.systemui.petalos.PetalAodPopup.wantsBrightPulse()) {
-                    mPetalBright = true;
-                    // whatever the screen was last at, manual or auto. never dimmer than aod
-                    mDozeService.setDozeScreenBrightness(
-                            Math.max(getScreenBrightness(), mDefaultDozeBrightness));
+                    petalGoBright();
                 }
+                // popup card can show up late (charge ring takeover), let it crank us then
+                com.android.systemui.petalos.PetalAodPopup.setBrightHook(this::petalGoBright);
                 break;
             case DOZE_PULSE_DONE:
+                com.android.systemui.petalos.PetalAodPopup.setBrightHook(null);
                 if (mPetalBright) {
                     mPetalBright = false;
                     resetBrightnessToDefault();
@@ -215,6 +215,7 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
                 break;
             case DOZE:
             case DOZE_SUSPEND_TRIGGERS:
+                com.android.systemui.petalos.PetalAodPopup.setBrightHook(null);
                 mPetalBright = false;
                 setLightSensorEnabled(false);
                 resetBrightnessToDefault();
@@ -223,6 +224,7 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
                 setLightSensorEnabled(false);
                 break;
             case FINISH:
+                com.android.systemui.petalos.PetalAodPopup.setBrightHook(null);
                 onDestroy();
                 break;
         }
@@ -230,6 +232,14 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
             setScreenOff(newState == DozeMachine.State.DOZE);
             setPaused(newState == DozeMachine.State.DOZE_AOD_PAUSED);
         }
+    }
+
+    private void petalGoBright() {
+        if (mPetalBright) return;
+        mPetalBright = true;
+        // whatever the screen was last at, manual or auto. never dimmer than aod
+        mDozeService.setDozeScreenBrightness(
+                Math.max(getScreenBrightness(), mDefaultDozeBrightness));
     }
 
     private void onDestroy() {

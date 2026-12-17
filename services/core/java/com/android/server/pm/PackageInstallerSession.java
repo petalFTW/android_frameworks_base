@@ -4902,30 +4902,27 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
         // {@link PackageLite#getTargetSdk()}
         mValidatedTargetSdk = packageLite.getTargetSdk();
 
+        // sandboxed gms crash loops on 36 without gsf, so google's real one has to get in too
+        // (over the petal stub). anything else claiming the gsf name still gets binned
         if (mPackageName.equals(android.ext.PackageId.GSF_NAME)
                 && !com.android.internal.gmscompat.MicrogCompat.isTrustedGsfProxy(
-                        mPackageName, mSigningDetails)) {
+                        mPackageName, mSigningDetails)
+                && !PetalServicesStubs.isProviderSigned(mPackageName, mSigningDetails)) {
             // Google's GSF stays blocked; the signed microG legacy proxy gets an exception.
             throw new PackageManagerException(INSTALL_FAILED_SESSION_INVALID, "GSF installation is not allowed");
         }
 
-        // Enforce the maximum supported GmsCore / Play Store version. The client-side
-        // PlayStoreHooks.adjustSessionParams() sets params.maxAllowedVersion (from the gmscompat
-        // config versionMap) when these packages are installed via PackageInstaller. Reject any
-        // install that exceeds it, except for shell (adb) and first-party installers so that a
-        // manual downgrade remains possible.
-        if (params.maxAllowedVersion != Long.MAX_VALUE
-                && params.maxAllowedVersion > 0
-                && mVersionCode > params.maxAllowedVersion) {
-            final String initiatingPackageName = getInstallSource().mInitiatingPackageName;
-            final boolean isFirstPartyInstaller = initiatingPackageName != null
-                    && android.util.PackageUtils.getFirstPartyAppSourcePackageName(mContext)
-                            .equals(initiatingPackageName);
-            if (!isInstallerShell && !isFirstPartyInstaller) {
+        // Don't trust the store to tell us which APK it's updating.
+        if (!isInstallerShell && mInstallerUid != Process.ROOT_UID) {
+            long ceiling = PetalServicesStubs.googleVersionCeiling(mPackageName, mSigningDetails);
+            if (ceiling != Long.MAX_VALUE && params.maxAllowedVersion > 0) {
+                ceiling = Math.min(ceiling, params.maxAllowedVersion);
+            }
+            if (mVersionCode > ceiling) {
                 throw new PackageManagerException(INSTALL_FAILED_SESSION_INVALID,
                         "Installation of " + mPackageName + " version " + mVersionCode
                                 + " is blocked to prevent breaking gmscompat. Max allowed version is "
-                                + params.maxAllowedVersion);
+                                + ceiling);
             }
         }
 

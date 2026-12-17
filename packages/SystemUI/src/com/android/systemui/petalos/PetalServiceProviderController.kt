@@ -49,6 +49,7 @@ class PetalServiceProviderController @Inject constructor(
             addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
             addDataSchemeSpecificPart(PackageId.GMS_CORE_NAME, android.os.PatternMatcher.PATTERN_LITERAL)
+            addDataSchemeSpecificPart(STORE, android.os.PatternMatcher.PATTERN_LITERAL)
         }
         context.registerReceiverAsUser(receiver, UserHandle.ALL, filter, null,
             Handler(Looper.getMainLooper()))
@@ -63,13 +64,15 @@ class PetalServiceProviderController @Inject constructor(
         } catch (_: PackageManager.NameNotFoundException) {
             return
         }
+        val microg = GmsCompat.isMicrogProvider(userContext)
         val enabled = try {
             val core = pm.getApplicationInfo(PackageId.GMS_CORE_NAME, 0)
             core.enabled && !core.isPrivilegedApp &&
-                core.ext().packageId == PackageId.GMS_CORE && !GmsCompat.isMicrogProvider(userContext)
+                core.ext().packageId == PackageId.GMS_CORE && !microg
         } catch (_: PackageManager.NameNotFoundException) {
             false
-        }
+        } || (microg && GmsCompat.isEnabledFor(STORE, userContext.userId))
+        // ^ real play store on microG still runs its hooks thru the shim, killing it = store crashloop
         val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         if (pm.getApplicationEnabledSetting(COMPAT) == state) return
@@ -80,5 +83,6 @@ class PetalServiceProviderController @Inject constructor(
 
     private companion object {
         const val COMPAT = "app.grapheneos.gmscompat"
+        const val STORE = "com.android.vending"
     }
 }

@@ -305,6 +305,7 @@ class IslandController @Inject constructor(
                     android.util.Log.d(TAG, "onShow signal=${signal.id} kind=${signal.kind} presenter=${presenter != null}")
                     if (presenter == null) return
                     shownKind = signal.kind
+                    PetalHaloStatusBar.onNotifIsland(view.cluster, signal.kind == SignalKind.NOTIFICATION)
                     presenter.setHost(host)
                     view.visibility = View.VISIBLE
                     view.show(signal, presenter, form)
@@ -325,6 +326,7 @@ class IslandController @Inject constructor(
                     val answered = shownKind == SignalKind.CALL_INCOMING &&
                         signal.kind == SignalKind.CALL_ONGOING
                     shownKind = signal.kind
+                    PetalHaloStatusBar.onNotifIsland(view.cluster, signal.kind == SignalKind.NOTIFICATION)
                     presenter.setHost(host)
                     view.morph(signal, presenter)
                     if (answered && view.isExpanded) {
@@ -345,6 +347,7 @@ class IslandController @Inject constructor(
                 }
 
                 override fun onDismiss() {
+                    PetalHaloStatusBar.onNotifIsland(view.cluster, false)
                     shownOverQs.remove(view)
                     view.dismiss()
                     refreshStatusBarCoverage()

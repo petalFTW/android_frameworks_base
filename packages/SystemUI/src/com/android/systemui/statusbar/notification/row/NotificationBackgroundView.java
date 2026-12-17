@@ -334,11 +334,17 @@ public class NotificationBackgroundView extends View implements Dumpable,
         boolean lens = mBackdrop != null && canvas.isHardwareAccelerated();
         mGlassFinish.setSlab(lens ? mRefraction.bandFor(background.getBounds().width(),
                 background.getBounds().height(), getResources().getDisplayMetrics().density)
-                : 0f, lens ? .65f : 0f);
+                : 0f, lens ? (mStyleController.isLiquid() ? .9f : .65f) : 0f);
         mGlassFinish.setRimWidth(getResources().getDisplayMetrics().density);
-        mGlassFinish.setGrainAlpha(dark ? 0x14 : 0x10);
-        mGlassFinish.setRim(dark ? 0x59FFFFFF : 0x99FFFFFF,
-                dark ? 0x14FFFFFF : 0x26000000);
+        if (mStyleController.isLiquid()) {
+            // liquid clock rim: bright hairline up top fading out, zero grain, the lens does the rest
+            mGlassFinish.setGrainAlpha(0);
+            mGlassFinish.setRim(0xE6FFFFFF, 0x33FFFFFF);
+        } else {
+            mGlassFinish.setGrainAlpha(dark ? 0x14 : 0x10);
+            mGlassFinish.setRim(dark ? 0x59FFFFFF : 0x99FFFFFF,
+                    dark ? 0x14FFFFFF : 0x26000000);
+        }
         Rect bounds = background.getBounds();
         int save = canvas.save();
         if (mStyleController.getStyle() != 0) {
@@ -362,7 +368,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 || !mStyleController.canRenderBackdrop() || getViewRootImpl() == null
                 || background.getAlpha() == 0) {
             releaseBackdrop();
-            if (!canvas.isHardwareAccelerated() && mStyleController.getStyle() == 1) {
+            if (!canvas.isHardwareAccelerated() && (mStyleController.getStyle() == 1
+                    || mStyleController.isLiquid())) {
                 updateMaterialClip(background.getBounds());
                 mFallbackPaint.setColor((mTintColor == 0 ? mNormalColor : mTintColor)
                         | 0xff000000);
@@ -380,8 +387,11 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 mCornerRadii[6], mCornerRadii[4]);
         mBackdrop.setAlpha(background.getAlpha());
         float density = getResources().getDisplayMetrics().density;
-        mBackdrop.setBlurRadius((int) (20 * density));
-        mRefraction.applyTo(mBackdrop, bounds.width(), bounds.height(), density, .65f, .35f);
+        boolean liquid = mStyleController.isLiquid();
+        // liquid = straight lens, zero frost. sf still draws it, the gate counts refraction too
+        mBackdrop.setBlurRadius(liquid ? 0 : (int) (20 * density));
+        mRefraction.applyTo(mBackdrop, bounds.width(), bounds.height(), density,
+                liquid ? 1f : .65f, liquid ? .5f : .35f);
         // Clip the finish and base by the same live group/expansion geometry.
         updateMaterialClip(bounds);
         int save = canvas.save();
@@ -466,8 +476,10 @@ public class NotificationBackgroundView extends View implements Dumpable,
             int surface = tintColor == Color.TRANSPARENT ? mNormalColor : tintColor;
             if (mStyleController.getStyle() != 0) {
                 // Opaque fallback on software canvases, AOD, Battery Saver, or disabled blur.
-                int alpha = mStyleController.canRenderBackdrop() && isHardwareAccelerated()
-                        ? 0xcc : (mStyleController.getStyle() == 2 ? 0xf2 : 0xff);
+                boolean live = mStyleController.canRenderBackdrop() && isHardwareAccelerated();
+                // liquid wants dead clear glass, only goes solid when the lens can't run
+                int alpha = mStyleController.isLiquid() ? (live ? 0x00 : 0xff)
+                        : live ? 0xcc : (mStyleController.getStyle() == 2 ? 0xf2 : 0xff);
                 surface = (surface & 0x00ffffff) | (alpha << 24);
             }
             ((GradientDrawable) baseLayer).setColor(surface);
